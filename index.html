@@ -159,9 +159,12 @@ function raceDetail(r){
   return distanceName(r.distance)+(customRace(r.distance)?' · '+Number(r.elevation).toLocaleString('fr-FR')+' m D+':'')+(r.description?' · '+r.description:'');
 }
 
+const supabaseUrl = 'https://xxigmvkvyabpwgdvyftl.supabase.co';
+const supabasePublishableKey = 'sb_publishable_RUIn3Kbpy-GQ0uM7TQPWpQ_QXkLch0M';
+
 const supabaseClient = window.supabase.createClient(
-  'https://xxigmvkvyabpwgdvyftl.supabase.co',
-  'sb_publishable_RUIn3Kbpy-GQ0uM7TQPWpQ_QXkLch0M'
+  supabaseUrl,
+  supabasePublishableKey
 );
 
 let carnetUserId;
@@ -527,13 +530,31 @@ function mergeGarmin(result){
   if(changed)save();
   return {added,matched};
 }
+async function callGarmin(params = {}) {
+  const { data: auth, error } = await supabaseClient.auth.getSession();
+
+  if (error || !auth?.session) {
+    throw new Error('Connecte-toi à Runplan pour utiliser Garmin.');
+  }
+
+  const url = new URL('/functions/v1/garmin', supabaseUrl);
+  url.search = new URLSearchParams(params).toString();
+
+  return fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + auth.session.access_token,
+      apikey: supabasePublishableKey
+    }
+  });
+}
 async function syncGarmin(){
   if(garminBusy||!data)return;
   garminBusy=true;
   garminStatus='Import Garmin en cours…';
   renderGarminStatus();
   try{
-    const response=await fetch('/api/garmin',{method:'POST'});
+    const response = await callGarmin();
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||'Garmin est indisponible.');
     if(!result.configured){
@@ -967,7 +988,7 @@ function setupGarminLaps(anchor,id){
     retry.hidden=true;
     status.textContent='Chargement des circuits Garmin…';
     try{
-      const response=await fetch('/api/garmin?lapActivity='+id,{method:'POST'});
+      const response = await callGarmin({ lapActivity: id });
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||'Garmin indisponible.');
       if(!panel.isConnected)return;
@@ -1001,7 +1022,7 @@ function setupGarminDetection(form,entry,intervals){
     button.disabled=true;
     status.textContent='Lecture des données Garmin…';
     try{
-      const response=await fetch('/api/garmin?intervalActivity='+match[1],{method:'POST'});
+      const response = await callGarmin({ intervalActivity: match[1] });
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||'Garmin indisponible.');
       if(!form.isConnected)return;
