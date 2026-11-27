@@ -807,8 +807,25 @@ async function proposeWeek(form,w,source=null){
   try{
     const guidance=form.elements.guidance.value.trim();
     const bilan=source===null?{}:{reviewWeek:source,weeklySummary:weeklySummary(source)};
-    const response=await fetch('/api/assistant',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({...context,...bilan,guidance})});
+    const { data: auth, error: authError } =
+      await supabaseClient.auth.getSession();
+
+    if (authError || !auth?.session) {
+      throw new Error('Connecte-toi à Runplan pour utiliser l’assistant.');
+    }
+
+    const response = await fetch(
+      new URL('/functions/v1/assistant', supabaseUrl),
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + auth.session.access_token,
+          apikey: supabasePublishableKey
+        },
+        body: JSON.stringify({ ...context, ...bilan, guidance })
+      }
+    );
     const proposal=await response.json();
     if(!response.ok)throw new Error(proposal.error||'La proposition est indisponible.');
     validateProposal(proposal,context);
