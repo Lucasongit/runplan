@@ -1,9 +1,41 @@
+<!--  
+  index.html : fichier principal d'implémentation du site web
+-->
+
+
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Runplan — Carnet de course</title><meta name="description" content="Ton plan de course, tes objectifs et ton journal d’entraînement.">
-<link rel="stylesheet" href="./styles.css"> 
+<html lang="fr">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Runplan — Carnet de course</title>
+  <meta name="description" content="Ton plan de course, tes objectifs et ton journal d’entraînement.">
+  <link rel="stylesheet" href="./styles.css">
 </head>
-<body><header><div class="bar"><div class="logo"><span class="mark" aria-hidden="true">≋</span> Runplan</div><nav aria-label="Navigation"><button data-view="plan">Ma semaine</button><button data-view="calendar">Calendrier</button><button data-view="log">Journal</button><button data-view="health">Santé</button><button data-view="weekly">Bilan hebdo</button><button data-view="stats">Statistiques</button><button data-view="prep">Préparations</button><button data-view="profile">Profil &amp; objectifs</button></nav></div></header>
-<main id="app"></main><footer><span id="sync-status" role="status"></span> <button id="sync-retry" type="button" hidden>Réessayer</button></footer><dialog id="dialog"></dialog>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="./app.js"></script>
-</body></html>
+
+<body>
+  <header>
+    <div class="bar">
+      <div class="logo"><span class="mark" aria-hidden="true">Rp</span> Runplan</div>
+      <nav aria-label="Navigation">
+        <button data-view="plan">Ma semaine</button>
+        <button data-view="calendar">Calendrier</button>
+        <button data-view="log">Journal</button>
+        <button data-view="health">Santé</button>
+        <button data-view="weekly">Bilan hebdo</button>
+        <button data-view="stats">Statistiques</button>
+        <button data-view="prep">Prépas</button>
+        <button data-view="profile">Profil &amp; objectifs</button>
+      </nav>
+    </div>
+  </header>
+  <main id="app"></main>
+  <footer><span id="sync-status" role="status"></span> <button id="sync-retry" type="button" hidden>Réessayer</button>
+  </footer>
+  <dialog id="dialog"></dialog>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./app.js"></script>
+</body>
+
+</html>
