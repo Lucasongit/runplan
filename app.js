@@ -159,7 +159,7 @@ const sports = {
 const sportNames = { running: 'Course à pied', ...sports };
 const categories = {
   running: names,
-  hiking: { hike: 'Randonnée', walk: 'Marche' },
+  hiking: { hike: 'Rando', walk: 'Marche' },
   trail: {
     ef: 'EF',
     outing: 'Sortie trail',
@@ -963,10 +963,62 @@ async function callGarmin(params = {}) {
   });
 }
 
-async function syncGarmin() {
+// Contrairement à la synchronisation, ne crée aucune séance et ne corrige jamais une mesure.
+function fillGarminGaps(result) {
+  const empty = (value) => value == null || String(value).trim() === '';
+  const byId = new Map(data.logs.map((entry) => [entry.id, entry]));
+  let filled = 0, checked = 0, missingElevation = 0;
+  const checkedIds = new Set();
+  const skiIssues = [];
+  function fill(record, key, value) {
+    if (!empty(record[key]) || empty(value)) return;
+    if (key === 'startTime') {
+      if (!/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(value)) return;
+    } else if (!['number', 'string'].includes(typeof value) || !Number.isFinite(Number(value)) || Number(value) < 0) return;
+    record[key] = value;
+    filled++;
+  }
+  for (const raw of result.sessions) {
+    if (!raw.id) continue;
+    const entry = byId.get(data.garmin.activities[raw.id] ?? raw.id);
+    if (!entry || entry.status !== 'done' || entry.date !== raw.date) continue;
+    checked++;
+    checkedIds.add(entry.id);
+    const sport = sportOf(entry);
+    const alpine = sport === 'ski' && categoryOf(entry) === 'alpine';
+    const measures = alpine && !raw.runsOnly ? alpineRunTotals(raw.splitSummaries) : raw;
+    if (hasDistance(sport)) fill(entry, 'km', measures?.km);
+    fill(entry, 'minutes', measures?.minutes);
+    fill(entry, 'startTime', raw.startTime);
+    fill(entry, 'avgHr', raw.avgHr);
+    if (hasElevation(sport)) {
+      fill(entry, 'elevation', empty(raw.elevation) ? raw.elevationGain ?? raw.summaryDTO?.elevationGain : raw.elevation);
+      if (alpine) fill(entry, 'descent', garminDescent(raw));
+      if (empty(entry[alpine ? 'descent' : 'elevation'])) missingElevation++;
+    }
+  }
+  for (const [day, metrics] of Object.entries(result.health || {})) {
+    const record = data.health[day];
+    if (!record || !metrics) continue;
+    for (const key of ['steps', 'sleep', 'sleepScore', 'hrv']) fill(record, key, metrics[key]);
+  }
+  for (const entry of data.logs) {
+    if (entry.status !== 'done' || sportOf(entry) !== 'ski' || categoryOf(entry) !== 'alpine' ||
+        !empty(entry.descent)) continue;
+    skiIssues.push(fmt(entry.date) + (checkedIds.has(entry.id)
+      ? ' (D− absent des données reçues)' : ' (aucune activité Garmin associée dans la réponse)'));
+  }
+  if (filled) save();
+  return `${checked} séance(s) vérifiée(s), ${filled} champ(s) complété(s) au total.` +
+    (missingElevation ? ` Dénivelé indisponible pour ${missingElevation} séance(s).` : '') +
+    (skiIssues.length ? ' Ski alpin : ' + skiIssues.join(', ') + '.' : '') +
+    (result.partialHealth ? ' Certaines données Santé sont indisponibles.' : '');
+}
+
+async function syncGarmin(gapsOnly = false) {
   if (garminBusy || !data) return;
   garminBusy = true;
-  garminStatus = 'Import Garmin en cours…';
+  garminStatus = gapsOnly ? 'Vérification des champs vides…' : 'Import Garmin en cours…';
   renderGarminStatus();
   try {
     const response = await callGarmin();
@@ -974,6 +1026,11 @@ async function syncGarmin() {
     if (!response.ok) throw new Error(result.error || 'Garmin est indisponible.');
     if (!result.configured) {
       garminStatus = 'Ajoute le secret GARMIN_API_KEY dans les paramètres du site.';
+      return;
+    }
+    if (gapsOnly) {
+      garminStatus = fillGarminGaps(result);
+      render();
       return;
     }
     const { added, matched, updated, missingRuns } = mergeGarmin(result);
@@ -1002,14 +1059,16 @@ async function syncGarmin() {
 function renderGarminStatus() {
   for (const label of app.querySelectorAll('[data-garmin-status]'))
     label.textContent = garminStatus;
-  for (const button of app.querySelectorAll('[data-action="garmin"]')) button.disabled = garminBusy;
+  for (const button of app.querySelectorAll('[data-action="garmin"], [data-action="garmin-gaps"]')) button.disabled = garminBusy;
 }
 
 function garminControls() {
   return (
     '<div class="actions"><button data-action="garmin" ' +
     (garminBusy ? 'disabled' : '') +
-    '>Synchroniser Garmin</button><span class="muted" data-garmin-status role="status">' +
+    '>Synchroniser Garmin</button><button data-action="garmin-gaps" ' +
+    (garminBusy ? 'disabled' : '') +
+    '>Compléter les champs vides</button><span class="muted" data-garmin-status role="status">' +
     esc(garminStatus) +
     '</span></div>'
   );
@@ -1108,7 +1167,7 @@ function weekGrid(start, planned, completed) {
       const action = entry
         ? `data-log="${esc(entry.id)}"`
         : `data-session="${esc(s.id)}" data-day="${date}"`;
-      const showContent = isRunning(activity) || sport === 'bike';
+      const showContent = isRunning(activity) || sport === 'bike' || sport === 'hiking';
       const label = showContent || sport === 'other' ? title : sportNames[sport];
       const detail = showContent
         ? entry?.plannedDetail ?? s.detail ?? ''
@@ -2839,6 +2898,7 @@ function handleClick(event) {
   if (a.action === 'activity') activity();
   if (a.action === 'assistant') openAssistant();
   if (a.action === 'garmin') void syncGarmin();
+  if (a.action === 'garmin-gaps') void syncGarmin(true);
   if (a.health || a.action === 'health') health(a.health);
   if (a.action === 'close') dialog.close();
   if (a.action === 'remove' && (editing || selected)) {

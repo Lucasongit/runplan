@@ -738,9 +738,9 @@ footer {
 }
 .week-grid button + button { border-top: var(--grid-line); }
 .sport-hiking {
-  --sport-bg: #e4efd1;
-  --sport-ink: #324c18;
-  --sport-border: #aac882;
+  --sport-bg: #dce1ff;
+  --sport-ink: #29347e;
+  --sport-border: #8998e0;
 }
 .week-grid .sport-race {
   --sport-bg: #ffe1df;
