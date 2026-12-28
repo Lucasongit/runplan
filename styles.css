@@ -373,6 +373,14 @@ dialog::backdrop {
   padding: 14px 0;
   color: var(--muted);
 }
+.access-panel {
+  max-width: 30rem;
+  margin: 3rem auto;
+}
+.access-panel label { display: grid; gap: .4rem; }
+.access-panel .actions { flex-wrap: wrap; }
+#account { margin-top: .75rem; overflow-wrap: anywhere; }
+#account button { margin: .25rem .5rem; }
 footer {
   text-align: center;
   color: var(--muted);

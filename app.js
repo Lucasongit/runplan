@@ -5,16 +5,16 @@ const dialog = document.querySelector('#dialog');
 const firstSessionDate = '2026-11-08';
  
 const defaults = {
-  level: 'Confirmé',
-  volume: 80,
-  ref: '34:30',
-  goal5: '15:45',
-  goal10: '32:45',
-  goal21: '1:15:00',
+  level: 'Intermédiaire',
+  volume: 30,
+  ref: '',
+  goal5: '',
+  goal10: '',
+  goal21: '',
   focus: '10',
-  quality: 2,
+  quality: 1,
   long: 1,
-  easy: 4,
+  easy: 2,
 };
 let data;
 
@@ -281,7 +281,16 @@ function raceDetail(r) {
 const supabaseUrl = 'https://xxigmvkvyabpwgdvyftl.supabase.co';
 const supabasePublishableKey = 'sb_publishable_RUIn3Kbpy-GQ0uM7TQPWpQ_QXkLch0M';
 
+// Supabase consomme le fragment de l'URL à l'initialisation.
+const linkFailed = new URLSearchParams(location.hash.slice(1)).has('error');
+let passwordLink = (() => {
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  return fragment.has('access_token') && ['invite', 'recovery'].includes(fragment.get('type'));
+})();
 const supabaseClient = window.supabase.createClient(supabaseUrl, supabasePublishableKey);
+const nav = document.querySelector('nav');
+const account = document.querySelector('#account');
+let firstProfile = false;
 
 let carnetUserId;
 let cloudRevision = null;
@@ -294,18 +303,35 @@ function showLogin() {
   syncStatus.textContent = '';
 
   app.innerHTML = `
-    <form id="runplan-login">
+    <form class="panel access-panel" id="runplan-login">
       <h2>Connexion à Runplan</h2>
+      <p class="muted">Accès sur invitation. Utilise l’adresse qui a reçu ton invitation.</p>
       <p><label>E-mail <input name="email" type="email"
         autocomplete="username" required></label></p>
       <p><label>Mot de passe <input name="password" type="password"
         autocomplete="current-password" required></label></p>
-      <button type="submit">Se connecter</button>
-      <p role="status"></p>
+      <div class="actions"><button type="submit" class="dark">Se connecter</button>
+      <button type="button" id="reset-password">Mot de passe oublié</button></div>
+      <p role="status">${linkFailed ? 'Lien expiré ou invalide. Demande un nouveau lien.' : ''}</p>
     </form>
   `;
 
   const form = document.querySelector('#runplan-login');
+  form.querySelector('#reset-password').addEventListener('click', async (event) => {
+    const email = form.elements.email;
+    if (!email.reportValidity()) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    const status = form.querySelector('[role="status"]');
+    try {
+      const { error } = await supabaseClient.auth.resetPasswordForEmail(email.value.trim(), {
+        redirectTo: location.origin + location.pathname,
+      });
+      status.textContent = error ? error.message : 'Si ton compte existe, un lien va arriver par e-mail.';
+    } catch {
+      status.textContent = 'Envoi impossible. Vérifie ta connexion.';
+    } finally { button.disabled = false; }
+  });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const fields = new FormData(form);
@@ -328,6 +354,68 @@ function showLogin() {
   });
 }
 
+function showPasswordForm() {
+  app.innerHTML = `<form class="panel access-panel" id="set-password">
+    <h2>Choisis ton mot de passe</h2>
+    <p><label>Nouveau mot de passe (12 caractères minimum)
+      <input type="password" name="password" minlength="12" autocomplete="new-password" required></label></p>
+    <p><label>Confirmation
+      <input type="password" name="repeat" autocomplete="new-password" required></label></p>
+    <button class="dark">Enregistrer et ouvrir mon carnet</button><p role="status"></p></form>`;
+  const form = app.querySelector('form');
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const status = form.querySelector('[role="status"]');
+    const password = form.elements.password.value;
+    if (password !== form.elements.repeat.value) {
+      status.textContent = 'Les deux mots de passe doivent être identiques.';
+      return;
+    }
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try {
+      const { error } = await supabaseClient.auth.updateUser({ password });
+      if (error) throw error;
+      passwordLink = false;
+      await loadCarnet();
+    } catch (error) {
+      status.textContent = error.message;
+      button.disabled = false;
+    }
+  });
+}
+
+// Recharger entièrement la page pour ne conserver aucun état de l'ancien carnet.
+supabaseClient.auth.onAuthStateChange((event, session) => {
+  if (carnetUserId && (event === 'SIGNED_OUT' || (session && session.user.id !== carnetUserId))) {
+    carnetUserId = null;
+    data = null;
+    saveRequested = false;
+    clearTimeout(recapTimer);
+    dialog.close();
+    app.replaceChildren();
+    account.hidden = nav.hidden = true;
+    location.replace(location.pathname);
+  }
+});
+
+document.querySelector('#logout').addEventListener('click', async (event) => {
+  saveRecap();
+  if (saveInProgress || saveRequested || garminBusy) {
+    syncStatus.textContent = 'Termine la synchronisation ou réessaie la sauvegarde avant de te déconnecter.';
+    return;
+  }
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const { error } = await supabaseClient.auth.signOut({ scope: 'local' });
+    if (error) throw error;
+  } catch (error) {
+    syncStatus.textContent = error.message;
+    button.disabled = false;
+  }
+});
+
 // Une session valide détermine quel carnet charger. Un nouveau profil est créé en mémoire au premier accès.
 
 async function loadCarnet() {
@@ -339,11 +427,15 @@ async function loadCarnet() {
     if (authError) throw authError;
 
     if (!auth.session) {
+      passwordLink = false;
       showLogin();
       return;
     }
 
     carnetUserId = auth.session.user.id;
+    document.querySelector('#account-email').textContent = auth.session.user.email;
+    account.hidden = false;
+    if (passwordLink) return showPasswordForm();
 
     const { data: row, error } = await supabaseClient
       .from('carnets')
@@ -355,6 +447,9 @@ async function loadCarnet() {
 
     data = row ? row.payload : newCarnet();
     cloudRevision = row ? row.revision : null;
+    firstProfile = !row;
+    nav.hidden = firstProfile;
+    if (firstProfile) view = 'profile';
     migrate();
     render();
     syncStatus.textContent = 'Carnet connecté à Supabase';
@@ -947,7 +1042,7 @@ function mergeGarmin(result) {
 async function callGarmin(params = {}) {
   const { data: auth, error } = await supabaseClient.auth.getSession();
 
-  if (error || !auth?.session) {
+  if (error || !auth?.session || auth.session.user.id !== carnetUserId) {
     throw new Error('Connecte-toi à Runplan pour utiliser Garmin.');
   }
 
@@ -1025,7 +1120,7 @@ async function syncGarmin(gapsOnly = false) {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Garmin est indisponible.');
     if (!result.configured) {
-      garminStatus = 'Ajoute le secret GARMIN_API_KEY dans les paramètres du site.';
+      garminStatus = 'Garmin n’est pas configuré pour ce compte. Tu peux saisir tes séances manuellement.';
       return;
     }
     if (gapsOnly) {
@@ -1439,7 +1534,9 @@ function logView() {
 function profileView() {
   const p = data.profile;
   return (
-    '<section class="panel"><h1>Profil &amp; objectifs</h1><form id="profile"><h2 class="plain">Niveau actuel</h2><div class="formgrid">' +
+    '<section class="panel"><h1>Profil &amp; objectifs</h1>' +
+    (firstProfile ? '<p>Bienvenue sur Runplan ! Personnalise les valeurs proposées et saisis tes chronos pour créer ton carnet. Garmin est facultatif.</p>' : '') +
+    '<form id="profile"><h2 class="plain">Niveau actuel</h2><div class="formgrid">' +
     select(
       'Niveau',
       'level',
@@ -2070,7 +2167,7 @@ async function proposeWeek(form, w, source = null) {
       source === null ? {} : { reviewWeek: source, weeklySummary: weeklySummary(source) };
     const { data: auth, error: authError } = await supabaseClient.auth.getSession();
 
-    if (authError || !auth?.session) {
+    if (authError || !auth?.session || auth.session.user.id !== carnetUserId) {
       throw new Error('Connecte-toi à Runplan pour utiliser l’assistant.');
     }
 
@@ -2935,7 +3032,7 @@ function handleClick(event) {
 // Les préférences de la semaine suivante sont enregistrées avec la semaine affichée.
 function handleSubmit(event) {
   const form = event.target;
-  if (form.id === 'assistant') return;
+  if (!data || form.id === 'assistant') return;
   if (form.id === 'weekly-comments') {
     event.preventDefault();
     const guidance = form.elements.guidance.value.trim();
@@ -2969,6 +3066,8 @@ function handleSubmit(event) {
     for (const key of ['ref', 'goal5', 'goal10', 'goal21', 'goal42'])
       if (x[key]) x[key] = normalizeTime(x[key]);
     data.profile = x;
+    firstProfile = false;
+    nav.hidden = false;
     view = 'plan';
 
     // Conserver les semaines passées et recalculer les plans à venir avec le nouveau profil.

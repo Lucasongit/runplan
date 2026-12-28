@@ -8,7 +8,7 @@
       name="description"
       content="Ton plan de course, tes objectifs et ton journal d’entraînement."
     />
-    <link rel="stylesheet" href="./styles.css?v=20261228-2" />
+    <link rel="stylesheet" href="./styles.css?v=private-1" />
   </head>
  
   <body>
@@ -16,7 +16,7 @@
       <div class="bar">
         <div class="logo"><span class="mark" aria-hidden="true">Rp</span> Runplan</div>
         <!-- Chaque valeur de data-view correspond à une vue de render() dans app.js. -->
-        <nav aria-label="Navigation">
+        <nav aria-label="Navigation" hidden>
           <button data-view="plan">Ma semaine</button>
           <button data-view="calendar">Calendrier</button>
           <button data-view="log">Journal</button>
@@ -34,6 +34,10 @@
     <footer>
       <span id="sync-status" role="status"></span>
       <button id="sync-retry" type="button" hidden>Réessayer</button>
+      <div id="account" hidden>
+        <span id="account-email"></span>
+        <button type="button" id="logout">Se déconnecter</button>
+      </div>
     </footer>
 
     <!-- Les formulaires partagent la même fenêtre modale. -->
@@ -42,6 +46,6 @@
     <!-- app.js utilise le client Supabase dès son chargement. -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="./ski.js?v=20261228-3"></script>
-    <script src="./app.js?v=20261228-3"></script>
+    <script src="./app.js?v=private-1"></script>
   </body>
 </html>
