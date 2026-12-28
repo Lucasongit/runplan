@@ -129,6 +129,8 @@ const names = {
   easy: 'Footing',
   tempo: 'Tempo',
   ef: 'EF',
+  paceReminder: 'Rappel d’allures',
+  activation: 'Activation',
   race: 'Course',
 };
 const intensityTypes = {
@@ -146,6 +148,7 @@ const intensityTypes = {
 };
 const sports = {
   trail: 'Trail',
+  hiking: 'Rando / Marche',
   bike: 'Vélo',
   swim: 'Natation',
   climb: 'Escalade',
@@ -156,7 +159,9 @@ const sports = {
 const sportNames = { running: 'Course à pied', ...sports };
 const categories = {
   running: names,
+  hiking: { hike: 'Randonnée', walk: 'Marche' },
   trail: {
+    ef: 'EF',
     outing: 'Sortie trail',
     easy: 'Footing trail',
     long: 'Sortie longue',
@@ -167,6 +172,7 @@ const categories = {
     race: 'Course',
   },
   bike: {
+    mtb: 'VTT',
     endurance: 'Endurance',
     intervals: 'Fractionné',
     recovery: 'Récupération',
@@ -192,8 +198,8 @@ function categoryOf(entry) {
 }
 const runningSport = (sport) => sport === 'running' || sport === 'trail';
 const isRunning = (entry) => runningSport(sportOf(entry));
-const hasDistance = (sport) => sport !== 'climb';
-const hasElevation = (sport) => runningSport(sport) || sport === 'bike' || sport === 'ski';
+const hasDistance = (sport) => !['climb', 'strength'].includes(sport);
+const hasElevation = (sport) => runningSport(sport) || ['bike', 'ski', 'hiking'].includes(sport);
 
 // Le carnet conserve les distances en kilomètres. La natation se saisit et se lit en mètres.
 const displayDistance = (value, sport) =>
@@ -262,7 +268,7 @@ function raceLabel(r) {
 function raceDetail(r) {
   const goal = data.profile['goal' + r.distance];
   if (Object.hasOwn(goalFormats, r.distance) && goal)
-    return 'Objectif ' + goal + ' · ' + pace(seconds(goal) / raceKm(r));
+    return 'Objectif ' + chrono(goal) + ' · ' + pace(seconds(goal) / raceKm(r));
   return (
     distanceName(r.distance) +
     (customRace(r.distance) ? ' · ' + Number(r.elevation).toLocaleString('fr-FR') + ' m D+' : '') +
@@ -429,14 +435,18 @@ const esc = (s) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
+const normalizeTime = (value) => String(value).replace(/[h']/g, ':').replace(/"$/, '');
 const seconds = (s) =>
-  String(s)
+  normalizeTime(s)
     .split(':')
     .reduce((t, x) => t * 60 + Number(x), 0);
 const clock = (s) =>
-  [Math.floor(Math.round(s) / 60), String(Math.round(s) % 60).padStart(2, '0')].join(':');
+  String(Math.floor(Math.round(s) / 60)).padStart(2, '0') + "'" +
+  String(Math.round(s) % 60).padStart(2, '0') + '"';
+const chrono = (value) => value ? activityDuration(seconds(value) / 60, true) : '';
 const pace = (s) => clock(Math.round(s)) + ' /km';
-const total = (entries, k) => entries.reduce((sum, x) => sum + Number(x[k] || 0), 0);
+const total = (entries, k) => entries.reduce((sum, x) =>
+  k === 'km' && !hasDistance(sportOf(x)) ? sum : sum + Number(x[k] || 0), 0);
 const logsFor = (w) => data.logs.filter((x) => monday(x.date) === w);
 const uid = () => crypto.randomUUID();
 const linkId = (w, i, type, index) => [w, i, type, index].join('-');
@@ -464,7 +474,7 @@ const select = (title, name, values, value) =>
 const inputNumber = (min, max, step = 1) =>
   'type="number" min="' + min + '" max="' + max + '" step="' + step + '" required';
 const optionalTimeFormat =
-  'pattern="[0-9]{1,3}:[0-5][0-9](:[0-5][0-9])?" placeholder="mm:ss ou h:mm:ss"';
+  `pattern="[0-9]{1,3}(:[0-5][0-9](:[0-5][0-9])?|h[0-5][0-9]'[0-5][0-9]&quot;?|'[0-5][0-9]&quot;?)" placeholder="00h45'00&quot;"`;
 const timeFormat = 'required ' + optionalTimeFormat;
 
 /* ── Planification hebdomadaire ── */
@@ -490,7 +500,7 @@ function plan(w) {
       km: Number(x.plannedKm ?? result.sessions.find((s) => s.id === x.session)?.km ?? 0),
       detail: x.plannedDetail ?? result.sessions.find((s) => s.id === x.session)?.detail ?? '',
     }));
-  return { ...result, sessions: [...base, ...edited].sort((a, b) => a.date.localeCompare(b.date)) };
+  return { ...result, sessions: [...base, ...edited].sort((a, b) => a.date.localeCompare(b.date) || byStartTime(a, b)) };
 }
 
 // La clé de chaque semaine est la date de son lundi. Un plan déjà enregistré prime sur le calcul automatique.
@@ -704,13 +714,20 @@ function generatePlan(w) {
 /* ── Présentation des activités ── */
 
 const elevationLabel = (value) => Math.round(Number(value) / 10) * 10;
+function elevationText(entry) {
+  if (!entry || !hasElevation(sportOf(entry))) return '';
+  const alpine = sportOf(entry) === 'ski' && categoryOf(entry) === 'alpine';
+  if (alpine && entry.descent != null && entry.descent !== '')
+    return Math.round(entry.descent) + ' m D−';
+  return entry.elevation != null && entry.elevation !== '' ? elevationLabel(entry.elevation) + ' m D+' : '';
+}
 const isRaceActivity = (entry) =>
   categoryOf(entry) === 'race' || entry.session?.startsWith('race-');
 
 function activityDuration(minutes, race = false) {
   if (!race) return durationLabel(minutes);
   const seconds = Math.round(Number(minutes) * 60);
-  return durationLabel(Math.floor(seconds / 60)) + ':' + String(seconds % 60).padStart(2, '0');
+  return durationLabel(Math.floor(seconds / 60)) + "'" + String(seconds % 60).padStart(2, '0') + '"';
 }
 
 function activityPace(sport, km, minutes) {
@@ -735,9 +752,7 @@ function row(s) {
     km && hasDistance(sport) ? displayDistance(km, sport) : '',
     minutes ? activityDuration(minutes, done && isRaceActivity(entry)) : '',
     activityPace(sport, km, minutes),
-    entry?.elevation !== '' && entry?.elevation != null && hasElevation(sport)
-      ? elevationLabel(entry.elevation) + ' m D+'
-      : '',
+    elevationText(entry),
     entry?.avgHr ? entry.avgHr + ' bpm' : '',
     s.detail,
   ]
@@ -823,7 +838,8 @@ function refreshGarminActivity(entry, incoming, previous) {
     entry.category = incoming.category;
     updated = true;
   }
-  for (const key of ['km', 'minutes', 'elevation', 'avgHr', 'startTime']) {
+  for (const key of ['km', 'minutes', 'elevation', 'descent', 'avgHr', 'startTime']) {
+    if (key === 'km' && !hasDistance(sportOf(entry))) continue;
     const value = incoming[key];
     if (value == null || value === '') continue;
     const current = entry[key];
@@ -1047,7 +1063,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function startHour(session) {
-  return (session.entry?.startTime ?? session.startTime ?? '').slice(0, 5);
+  return (session.entry?.startTime ?? session.startTime ?? '').replace('h', ':').slice(0, 5);
 }
 
 function byStartTime(a, b) {
@@ -1056,14 +1072,12 @@ function byStartTime(a, b) {
 
 function weeklyDuration(minutes, step = 10) {
   const rounded = Math.round(minutes / step) * step;
-  return Math.floor(rounded / 60) + ' h ' + String(rounded % 60).padStart(2, '0');
+  return durationLabel(rounded);
 }
 
 function roundedRunDuration(minutes) {
   const rounded = Math.round(minutes / 5) * 5;
-  if (rounded < 60) return rounded + ' min';
-  const rest = rounded % 60;
-  return Math.floor(rounded / 60) + ' h' + (rest ? ' ' + String(rest).padStart(2, '0') : '');
+  return durationLabel(rounded);
 }
 
 function weekGrid(start, planned, completed) {
@@ -1086,18 +1100,20 @@ function weekGrid(start, planned, completed) {
       const minutes = Number(done ? entry.minutes : entry?.plannedMinutes ?? s.minutes);
       const stats = [
         km && hasDistance(sport) ? displayDistance(km, sport) : '',
-        minutes && isRunning(activity)
+        elevationText(entry),
+        minutes && isRunning(activity) && !isRaceActivity(activity)
           ? roundedRunDuration(minutes)
           : minutes ? activityDuration(minutes, done && isRaceActivity(entry)) : '',
       ].filter(Boolean).join(' ~ ');
       const action = entry
         ? `data-log="${esc(entry.id)}"`
         : `data-session="${esc(s.id)}" data-day="${date}"`;
-      const label = sport === 'running' || sport === 'other' ? title : sportNames[sport];
-      const detail = sport === 'running'
+      const showContent = isRunning(activity) || sport === 'bike';
+      const label = showContent || sport === 'other' ? title : sportNames[sport];
+      const detail = showContent
         ? entry?.plannedDetail ?? s.detail ?? ''
         : title !== label && title !== 'Autre' ? title : '';
-      return `<button type="button" ${action} class="sport-${esc(sport)}${done ? '' : ' pending'}">
+      return `<button type="button" ${action} class="sport-${esc(sport)}${isRaceActivity(activity) ? ' sport-race' : ''}${done ? '' : ' pending'}">
         ${done ? '' : '<span class="todo-label">À faire</span>'}
         <strong>${done && start >= monday(today) ? '<span aria-label="Effectuée">✓</span> ' : ''}${esc(label)}</strong>
         ${detail ? `<span>${esc(detail).replace(/\r?\n/g, '<br>')}</span>` : ''}
@@ -1154,7 +1170,7 @@ function planView() {
         '<div class="goal"><span>' +
         distanceName(k) +
         '</span><strong>' +
-        esc(data.profile['goal' + k]) +
+        esc(chrono(data.profile['goal' + k])) +
         '</strong></div>',
     )
     .join('');
@@ -1202,6 +1218,7 @@ function planView() {
       return `<button type="button" class="upcoming-race" data-race="${esc(r.id)}">
         <strong>${esc(r.name)}</strong>
         <span>${fmt(r.date)} · ${esc(raceLabel(r))} · ${priorityLabel(r)}</span>
+        ${r.objective ? `<small>Objectif · ${esc(r.objective)}</small>` : ''}
         ${prep ? `<small>Prépa · ${esc(prep.name)}</small>` : ''}
       </button>`;
     }).join('') || '<p class="muted">Aucune course programmée.</p>') +
@@ -1287,6 +1304,7 @@ function calendarView() {
           ' · ' +
           priorityLabel(r) +
           '</small>' +
+          (r.objective ? '<p>Objectif · ' + esc(r.objective) + '</p>' : '') +
           (r.description ? '<p class="muted">' + esc(r.description) + '</p>' : '') +
           '</div><button data-race="' +
           esc(r.id) +
@@ -1300,7 +1318,7 @@ function calendarView() {
 /* ── Journal, profil, statistiques et préparations ── */
 
 function logView() {
-  const entries = data.logs.filter(visibleActivity);
+  const entries = data.logs.filter((entry) => entry.status === 'done');
   return (
     '<section class="panel"><div class="heading"><h1>Journal</h1><button class="primary" data-action="activity">+ Ajouter une séance</button></div>' +
     garminControls() +
@@ -1309,11 +1327,10 @@ function logView() {
         [
           'Date',
           'Séance',
-          'Statut',
           'Distance',
           'Durée',
           'Allure',
-          'D+',
+          'Dénivelé',
           'FC moy.',
           'Fatigue',
           'Douleurs',
@@ -1323,7 +1340,7 @@ function logView() {
           .join('') +
         '</tr></thead><tbody>' +
         entries
-          .sort((a, b) => b.date.localeCompare(a.date))
+          .sort((a, b) => b.date.localeCompare(a.date) || byStartTime(a, b))
           .map(
             (x) =>
               '<tr><td>' +
@@ -1333,8 +1350,6 @@ function logView() {
               '<br><small>' +
               esc(sportNames[sportOf(x)]) +
               '</small></td><td>' +
-              (x.status === 'done' ? 'Réalisée' : 'À faire') +
-              '</td><td>' +
               (x.km && hasDistance(sportOf(x)) ? displayDistance(x.km, sportOf(x)) : '—') +
               '</td><td>' +
               (x.minutes ? activityDuration(x.minutes, isRaceActivity(x)) : '—') +
@@ -1342,9 +1357,7 @@ function logView() {
               (activityPace(sportOf(x), x.km, x.minutes) || '—') +
               '</td>' +
               '<td>' +
-              (x.elevation !== '' && x.elevation != null && hasElevation(sportOf(x))
-                ? elevationLabel(x.elevation) + ' m'
-                : '—') +
+              (elevationText(x) || '—') +
               '</td><td>' +
               (x.avgHr ? esc(x.avgHr) + ' bpm' : '—') +
               '</td>' +
@@ -1375,7 +1388,7 @@ function profileView() {
       p.level,
     ) +
     field('Volume habituel (km/semaine)', 'volume', p.volume, inputNumber(1, 250, 0.1)) +
-    field('Temps récent sur 10 km', 'ref', p.ref, timeFormat) +
+    field('Temps récent sur 10 km', 'ref', chrono(p.ref), timeFormat) +
     select('Distance prioritaire sans course prévue', 'focus', goalFormats, p.focus) +
     '</div><h2 class="plain">Chronos cibles</h2><div class="formgrid">' +
     Object.keys(goalFormats)
@@ -1383,7 +1396,7 @@ function profileView() {
         field(
           k === '42' ? 'Marathon (facultatif)' : distanceName(k),
           'goal' + k,
-          p['goal' + k],
+          chrono(p['goal' + k]),
           k === '42' ? optionalTimeFormat : timeFormat,
         ),
       )
@@ -1408,7 +1421,7 @@ function weekPrepLabel(w) {
 
 function durationLabel(minutes) {
   const m = Math.round(minutes);
-  return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  return String(Math.floor(m / 60)).padStart(2, '0') + 'h' + String(m % 60).padStart(2, '0');
 }
 
 function volumeChart(weeks, key, sport, available = true) {
@@ -1463,9 +1476,15 @@ function statsView() {
   const showPhases = allSports || statsSport === 'running';
   const showElevation = allSports || hasElevation(statsSport);
   const formatDuration = (minutes) => weeklyDuration(minutes, 5);
-  const elevation = (rows) => rows.some((x) => x.elevation != null && x.elevation !== '')
-    ? (Math.round(total(rows, 'elevation') / 100) * 100).toLocaleString('fr-FR') + ' m'
-    : '—';
+  const elevation = (rows) => {
+    const parts = [];
+    for (const [key, label] of [['elevation', 'D+'], ['descent', 'D−']]) {
+      const measured = rows.filter((x) => x[key] != null && x[key] !== '' &&
+        (key === 'elevation' || (sportOf(x) === 'ski' && categoryOf(x) === 'alpine')));
+      if (measured.length) parts.push(Math.round(total(measured, key)).toLocaleString('fr-FR') + ' m ' + label);
+    }
+    return parts.join(' · ') || '—';
+  };
   const prep = data.preparations.find((p) => p.id === statsPeriod);
   const options = {
     all: 'Tout l’historique',
@@ -1489,7 +1508,7 @@ function statsView() {
     ['Séances réalisées', done.length],
     ...(running || statsSport === 'swim' ? [['Allure moyenne', average || '—']] : []),
     ...(statsSport === 'bike' ? [['Vitesse moyenne', average || '—']] : []),
-    ...(showElevation ? [['Dénivelé positif', elevation(done)]] : []),
+    ...(showElevation ? [['Dénivelé', elevation(done)]] : []),
   ];
   const rowsByWeek = new Map();
   for (const entry of done) {
@@ -1533,7 +1552,7 @@ function statsView() {
       )
       .join('') +
     '</div></section><div class="volume-charts">' +
-    volumeChart(chartWeeks, 'km', statsSport, showDistance) +
+    (showDistance ? volumeChart(chartWeeks, 'km', statsSport) : '') +
     volumeChart(chartWeeks, 'minutes', statsSport) +
     '</div><section class="panel"><h2>Volume par semaine</h2>' +
     (byWeek.length
@@ -1541,7 +1560,7 @@ function statsView() {
         (showPhases && !prep ? '<th>Prépa</th>' : '') +
         (showPhases ? '<th>Phase</th>' : '') +
         (showDistance ? '<th>Distance</th>' : '') +
-        '<th>Durée</th>' + (showElevation ? '<th>D+</th>' : '') + '<th>Séances</th></tr></thead><tbody>' +
+        '<th>Durée</th>' + (showElevation ? '<th>Dénivelé</th>' : '') + '<th>Séances</th></tr></thead><tbody>' +
         byWeek
           .map(
             (x) =>
@@ -1585,7 +1604,7 @@ const healthNumber = (value) =>
   value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
 const healthValue = (value, unit = '') =>
   value === null ? '—' : value.toLocaleString('fr-FR') + unit;
-const sleepLabel = (hours) => (hours === null ? '—' : durationLabel(hours * 60).replace(':', 'h'));
+const sleepLabel = (hours) => (hours === null ? '—' : durationLabel(hours * 60));
 
 // Une valeur manquante doit rester distincte d’une mesure égale à zéro.
 
@@ -1718,7 +1737,7 @@ function weeklySummary(w) {
       .filter((row) => row.count),
     sessions: entries
       .slice()
-      .sort((a, b) => a.date.localeCompare(b.date))
+      .sort((a, b) => a.date.localeCompare(b.date) || byStartTime(a, b))
       .map((entry) => ({
         date: entry.date,
         title: sessionTitle(entry),
@@ -1744,7 +1763,7 @@ function weekScheduleTable(start, sessions) {
         month: 'short',
       }),
     );
-    const daySessions = sessions.filter((session) => session.date === day);
+    const daySessions = sessions.filter((session) => session.date === day).sort(byStartTime);
 
     if (!daySessions.length) {
       return `<tr><th scope="row">${dayLabel}</th>
@@ -1754,7 +1773,8 @@ function weekScheduleTable(start, sessions) {
     return daySessions
       .map((session) => {
         const sport = sportOf(session);
-        const title = session.title || categoryLabel(sport, session.type || session.category);
+        const title = ['trail', 'bike'].includes(sport) ? sessionTitle(session.entry || session)
+          : session.title || categoryLabel(sport, session.type || session.category);
         const distance =
           session.km && hasDistance(sport) ? displayDistance(session.km, sport) : '—';
         const minutes = session.minutes ?? session.entry?.plannedMinutes;
@@ -2075,23 +2095,27 @@ function renderProposal(form, proposal, context, source) {
 /* ── Durées et blocs de fractionné ── */
 
 function durationMinutes(value) {
-  const parts = value.split(':').map(Number);
+  const parts = normalizeTime(value).split(':').map(Number);
   const [hours, minutes, seconds = 0] = parts;
   return hours * 60 + (minutes || 0) + seconds / 60;
 }
 
+const durationPattern = (race) => '[0-9]{1,2}[h:][0-5][0-9]' + (race ? `([:'][0-5][0-9]"?)?` : '');
+const durationExample = (race) => race ? `00h45'00"` : '00h45';
 function durationField(label, name, minutes, seconds = false) {
   const value = minutes === '' || minutes == null ? '' : activityDuration(minutes, seconds);
   return field(
-    label + (seconds ? ' (hh:mm:ss)' : ' (hh:mm)'),
+    label,
     name,
     value,
-    seconds
-      ? 'pattern="[0-9]{1,2}:[0-5][0-9](:[0-5][0-9])?" placeholder="00:45:00"'
-      : 'pattern="[0-9]{1,2}:[0-5][0-9]" placeholder="00:45"',
+    `pattern="${esc(durationPattern(seconds))}" placeholder="${esc(durationExample(seconds))}"`,
   );
 }
-const intervalCategories = new Set(['quality', 'intervals']);
+const intervalCategories = new Set(['quality', 'intervals', 'paceReminder', 'activation']);
+function intervalTime(value) {
+  return String(value ?? '').replace(/\b\d{1,3}:[0-5]\d(?::[0-5]\d)?\b/g,
+    (time) => time.split(':').length === 3 ? chrono(time) : clock(seconds(time)));
+}
 const intervalCount = 'type="number" min="1" max="99" step="1" required';
 const intervalText = 'maxlength="60"';
 const intervalUnits = { m: 'Distance (m)', km: 'Distance (km)', time: 'Durée' };
@@ -2106,8 +2130,8 @@ function intervalIntensity(values = {}, legacy = false) {
     field(
       'Contenu par répétition',
       'i_effort',
-      values.effort,
-      intervalText + ' required placeholder="400 ou 02:00"',
+      intervalTime(values.effort),
+      intervalText + ` required placeholder="400 ou 02'00&quot;"`,
     ) +
     select(
       'Type de cible',
@@ -2115,7 +2139,7 @@ function intervalIntensity(values = {}, legacy = false) {
       { pace: 'Allure', time: 'Chrono' },
       values.targetType || 'pace',
     ) +
-    field('Cible', 'i_target', values.target, intervalText + ' placeholder="3:30/km ou 01:24"') +
+    field('Cible', 'i_target', intervalTime(values.target), intervalText + ` placeholder="03'30&quot;/km ou 01'24&quot;"`) +
     select(
       'Type de moyenne',
       'i_averageType',
@@ -2125,8 +2149,8 @@ function intervalIntensity(values = {}, legacy = false) {
     field(
       'Moyenne réalisée',
       'i_average',
-      values.average,
-      intervalText + ' placeholder="3:28/km ou 01:23"',
+      intervalTime(values.average),
+      intervalText + ` placeholder="03'28&quot;/km ou 01'23&quot;"`,
     ) +
     '</div><fieldset><legend>Récupération entre répétitions</legend><div class="interval-recovery">' +
     select(
@@ -2141,7 +2165,7 @@ function intervalIntensity(values = {}, legacy = false) {
       intervalUnits,
       values.recoveryUnit || (/(?:km|m)\s*$/.test(values.recovery || '') ? 'm' : 'time'),
     ) +
-    field('Valeur', 'i_recovery', values.recovery, intervalText + ' placeholder="01:00 ou 200"') +
+    field('Valeur', 'i_recovery', intervalTime(values.recovery), intervalText + ` placeholder="01'00&quot; ou 200"`) +
     '</div></fieldset><button type="button" class="interval-remove-intensity">Supprimer cette intensité</button>';
   return wrapper;
 }
@@ -2158,8 +2182,8 @@ function intervalBlock(block = {}) {
     field(
       'Récup. entre les blocs',
       'b_between',
-      block.between,
-      intervalText + ' placeholder="03:00"',
+      intervalTime(block.between),
+      intervalText + ` placeholder="03'00&quot;"`,
     ) +
     '</div>';
   const list = wrapper.querySelector('.interval-intensities');
@@ -2277,7 +2301,7 @@ function intervalSummary(block) {
     })
     .join(' + ');
   const work = Number(block.sets) > 1 ? block.sets + ' × (' + rows + ')' : rows;
-  return [work, block.between && 'entre blocs ' + block.between].filter(Boolean).join(' · ');
+  return intervalTime([work, block.between && 'entre blocs ' + block.between].filter(Boolean).join(' · '));
 }
 
 /* ── Tours Garmin et détection du fractionné ── */
@@ -2444,6 +2468,8 @@ function activity(log, s) {
     log || s ? 'Modifier la séance' : 'Ajouter une séance',
     'activity',
     field('Date', 'date', a.date, 'type="date" min="' + firstSessionDate + '" required') +
+      field('Heure de départ', 'startTime', startHour(a).replace(':', 'h'),
+        'pattern="([01][0-9]|2[0-3])[h:][0-5][0-9]" placeholder="08h30"') +
       select('Sport', 'sport', sportNames, sport) +
       field(
         'Nom du sport',
@@ -2483,6 +2509,7 @@ function activity(log, s) {
         a.elevation == null || a.elevation === '' ? '' : elevationLabel(a.elevation),
         'type="number" min="0" step="1"',
       ) +
+      field('Dénivelé négatif (m)', 'descent', a.descent, 'type="number" min="0" step="1"') +
       field('Notes', 'note', a.note, 'maxlength="300"') +
       '<fieldset class="interval-editor"><legend>Intervalles</legend><div class="interval-blocks"></div><button class="interval-add" type="button">+ Ajouter un bloc</button></fieldset>',
     log || s,
@@ -2507,11 +2534,9 @@ function activity(log, s) {
     const race =
       fields.category.value === 'race' || s?.type === 'race' || a.session?.startsWith('race-');
     const time = fields.actualTime;
-    time.closest('label').firstChild.textContent =
-      'Durée réelle ' + (race ? '(hh:mm:ss)' : '(hh:mm)');
-    time.pattern = race ? '[0-9]{1,2}:[0-5][0-9](:[0-5][0-9])?' : '[0-9]{1,2}:[0-5][0-9]';
-    time.placeholder = race ? '00:45:00' : '00:45';
-    if (!race && time.value.split(':').length === 3)
+    time.pattern = durationPattern(race);
+    time.placeholder = durationExample(race);
+    if (!race && normalizeTime(time.value).split(':').length === 3)
       time.value = durationLabel(seconds(time.value) / 60);
     for (const [key, show] of Object.entries({
       plannedKm: pending && hasDistance(current),
@@ -2520,6 +2545,7 @@ function activity(log, s) {
       actualTime: !pending,
       avgHr: !pending,
       elevation: !pending && hasElevation(current),
+      descent: !pending && current === 'ski' && fields.category.value === 'alpine',
       note: !pending,
     })) {
       const input = fields[key];
@@ -2602,6 +2628,7 @@ function race(r) {
       field('Date', 'date', r?.date || today, 'type="date" required') +
       select('Format', 'distance', formats, r?.distance || data.profile.focus) +
       select('Priorité', 'priority', priorities, r ? racePriority(r) : 'main') +
+      field('Objectif (facultatif)', 'objective', r?.objective, 'maxlength="120" placeholder="Ex. moins de 45 min ou top 10"') +
       field('Distance (km)', 'km', r?.km, 'type="number" min="0.001" step="0.001"') +
       field(
         'Dénivelé positif (m D+)',
@@ -2879,6 +2906,8 @@ function handleSubmit(event) {
       error.textContent = 'Indique des chronos supérieurs à zéro.';
       return;
     }
+    for (const key of ['ref', 'goal5', 'goal10', 'goal21', 'goal42'])
+      if (x[key]) x[key] = normalizeTime(x[key]);
     data.profile = x;
     view = 'plan';
 
@@ -2919,6 +2948,8 @@ function handleSubmit(event) {
       return;
     }
     x.id = editing?.id || uid();
+    x.objective = x.objective.trim();
+    if (!x.objective) delete x.objective;
     if (x.distance === 'free') {
       x.description = x.description.trim();
       if (!x.description) {
@@ -2943,8 +2974,7 @@ function handleSubmit(event) {
       x.plannedKm = form.elements.plannedKm.value;
       x.plannedTime = form.elements.plannedTime.value;
     }
-    const startTime = editing?.startTime ?? selected?.startTime;
-    if (startTime != null) x.startTime = startTime;
+    x.startTime = x.startTime.replace('h', ':');
     const intervals = x.status === 'todo' ? editing?.intervals || [] : readIntervals(form);
 
     // Les champs temporaires du fractionné sont déjà regroupés dans intervals.
@@ -2984,6 +3014,7 @@ function handleSubmit(event) {
     if (x.status === 'todo') {
       x.note = editing?.note ?? '';
       if (hasElevation(x.sport)) x.elevation = editing?.elevation ?? '';
+      if (x.sport === 'ski' && x.category === 'alpine') x.descent = editing?.descent ?? '';
       x.km = '';
       x.minutes = '';
       x.avgHr = '';
@@ -2995,7 +3026,9 @@ function handleSubmit(event) {
       const w = monday(selected.date);
       data.weeks[w] = generatePlan(w);
     }
-    data.logs = [...data.logs.filter((l) => l.id !== x.id), x];
+    const index = data.logs.findIndex((l) => l.id === x.id);
+    if (index < 0) data.logs.push(x);
+    else data.logs[index] = x;
     dialog.close();
   }
   save();

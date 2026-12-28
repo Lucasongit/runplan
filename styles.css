@@ -737,6 +737,16 @@ footer {
   outline-offset: -3px;
 }
 .week-grid button + button { border-top: var(--grid-line); }
+.sport-hiking {
+  --sport-bg: #e4efd1;
+  --sport-ink: #324c18;
+  --sport-border: #aac882;
+}
+.week-grid .sport-race {
+  --sport-bg: #ffe1df;
+  --sport-ink: #a41420;
+  --sport-border: #e56565;
+}
 .week-grid button.pending {
   background-image: repeating-linear-gradient(135deg, transparent 0 7px, #ffffff70 7px 12px);
   box-shadow: inset 0 0 0 2px var(--sport-ink);
