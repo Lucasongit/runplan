@@ -166,6 +166,7 @@ const coaching = (() => {
       km.value = '';
       unit();
     });
+    workoutLibrary.tools(form,{coach:true,canApply:!existing});
   }
 
   async function write(op,args,form) {

@@ -398,6 +398,69 @@ dialog::backdrop {
   .coach-person .actions { justify-content: flex-start; }
   .coach-page .heading { flex-wrap: wrap; }
 }
+.library-tools {
+  display: grid;
+  grid-template-columns: minmax(0,1.5fr) repeat(2,minmax(0,1fr)) auto;
+  gap: 14px;
+  align-items: end;
+  margin: 22px 0;
+}
+.lib-check { display: flex; align-items: center; padding: 10px 0; gap: 8px; }
+.lib-check input { width: auto; accent-color: var(--deep); }
+.library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,315px),1fr));
+  gap: 16px;
+}
+.library-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-top: 5px solid var(--sport-border);
+  border-radius: 12px;
+  background: white;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.library-card h2 { margin: 0; font-size: 1.15rem; }
+.library-card small { background: var(--sport-bg); color: var(--sport-ink); padding: 5px 8px; border-radius: 6px; align-self: flex-start; }
+.library-card p { white-space: pre-wrap; flex: 1; margin: 14px 0; }
+.library-card .actions { margin-top: 0; gap: 5px; }
+.library-card .actions button { font-size: .86rem; padding: 7px; }
+.lib-star { font-size: 1.4rem; border: 0; background: transparent; padding: 4px; }
+.lib-star[aria-pressed=true] { color: #966405; }
+.lib-picker, .lib-save { padding: 12px; border-radius: 10px; background: #edf2e8; }
+.lib-save summary { cursor: pointer; font-weight: 650; }
+.lib-save button { margin: 10px 10px 0 0; }
+@media (max-width: 700px) {
+  .library-tools { grid-template-columns: minmax(0,1fr); gap: 8px; }
+  .library-grid .heading { display: flex; flex-direction: row; align-items: center; }
+}
+.match-panel {
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f2f5ee;
+  overflow-wrap: anywhere;
+}
+.match-panel summary { cursor: pointer; font-weight: 700; }
+.match-panel small { display: block; margin-top: 6px; color: var(--muted); }
+.match-panel button { display: block; text-align: left; margin-top: 10px; white-space: normal; }
+.match-panel :is(th,td) { padding: 7px; }
+.match-badge {
+  display: block;
+  margin-top: 5px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: #155331;
+  background: #dcf4e3;
+  font-size: .79rem;
+  white-space: normal;
+}
+.match-badge.adjusted { background: #ffe6c1; color: #793b09; }
+.match-badge.extra { background: #dceaff; color: #163f81; }
+.week-grid .todo-label.missed { background: #a41420; color: white; }
 .access-panel {
   max-width: 30rem;
   margin: 3rem auto;

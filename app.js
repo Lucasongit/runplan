@@ -1041,8 +1041,9 @@ function mergeGarmin(result) {
       }
     }
   }
-  if (changed || updated) save();
-  return { added, matched, updated, missingRuns };
+  const paired = workoutMatching.run();
+  if (changed || updated || paired) save();
+  return { added, matched, updated, missingRuns, paired };
 }
 
 async function callGarmin(params = {}) {
@@ -1134,11 +1135,13 @@ async function syncGarmin(gapsOnly = false) {
       render();
       return;
     }
-    const { added, matched, updated, missingRuns } = mergeGarmin(result);
+    await coaching.refresh();
+    const { added, matched, updated, missingRuns, paired } = mergeGarmin(result);
     garminStatus =
-      (added || matched || updated || missingRuns
+      (added || matched || updated || missingRuns || paired
         ? added + ' ajoutée(s), ' + updated + ' mise(s) à jour, ' + matched + ' rapprochée(s) du journal.'
         : 'Activités Garmin à jour.') +
+      (paired ? ' ' + paired + ' association(s) au planning.' : '') +
       (missingRuns ? ' Ski alpin : ' + missingRuns + ' sortie(s) ignorée(s), détail des descentes indisponible.' : '') +
       (result.partialHealth ? ' Certaines données Santé sont indisponibles.' : '');
     if (
@@ -1189,6 +1192,7 @@ function render() {
     plan: planView,
     calendar: calendarView,
     log: logView,
+    library: workoutLibrary.page,
     stats: statsView,
     profile: profileView,
     health: healthView,
@@ -1200,7 +1204,8 @@ function render() {
 
 function visibleActivity(item) {
   const activity = item.entry || item;
-  return activity.status === 'done' || activity.date >= monday(today);
+  return activity.status === 'done' || activity.date >= monday(today) ||
+    workoutMatching.explicit(item) || Boolean(data.weeks[monday(item.date)]);
 }
 
 function refreshDay() {
@@ -1240,6 +1245,7 @@ function weeklyDuration(minutes, step = 10) {
 }
 
 function weekGrid(start, planned, completed) {
+  const garminIds = workoutMatching.imported();
   const days = Array.from({ length: 7 }, (_, i) => add(start, i));
   const shortDate = (date) => fr(date, { day: '2-digit', month: '2-digit' });
   const number = ' ' + isoWeek(start);
@@ -1272,17 +1278,19 @@ function weekGrid(start, planned, completed) {
       let detail = showContent || (entry?.session || s.id)?.startsWith('coach-')
         ? entry?.plannedDetail ?? s.detail ?? ''
         : title !== label && title !== 'Autre' ? title : '';
-      const movable = !(entry?.session || s.id)?.startsWith('race-');
-      if (!movable) {
+      const race = (entry?.session || s.id)?.startsWith('race-');
+      const movable = !race && !entry?.planMatch;
+      if (race) {
         // Les courses du calendrier incluent parfois le dénivelé dans le descriptif.
         detail = detail.replace(/ · ([\d\s]+) m D\+/, sport === 'running' || stats.includes('d+') ? '' : ' · $1d+');
       }
       return `<button type="button" ${action} draggable="${movable}" class="sport-${esc(sport)}${isRaceActivity(activity) ? ' sport-race' : ''}${done ? '' : ' pending'}">
-        ${done ? '' : '<span class="todo-label">À faire</span>'}
+        ${done ? '' : date < today ? '<span class="todo-label missed">Non réalisée</span>' : '<span class="todo-label">À faire</span>'}
         ${(entry?.session || s.id)?.startsWith('coach-') ? '<small>Coach</small>' : ''}
         <strong>${done && start >= monday(today) ? '<span aria-label="Effectuée">✓</span> ' : ''}${esc(label)}</strong>
         ${detail ? `<span>${esc(detail).replace(/\r?\n/g, '<br>')}</span>` : ''}
         ${stats ? `<em>(${esc(stats)})</em>` : ''}
+        ${done ? workoutMatching.badge(entry,planned,garminIds) : ''}
       </button>`;
     }).join('');
     return `<td data-date="${date}">${buttons}</td>`;
@@ -1488,8 +1496,10 @@ function calendarView() {
         .map((x) => {
           const race = races.find((r) => x.session === 'race-' + r.id);
           const color = isRaceActivity(x) ? 'race' : sportOf(x);
+          const label = x.planMatch ? workoutMatching.status(x) : '';
           return `<button class="sport-${esc(color)}" data-log="${esc(x.id)}"
-            aria-label="${esc(race?.name || activityLabel(x))}">${esc(race?.name || sessionTitle(x))}</button>`;
+            aria-label="${esc(race?.name || activityLabel(x))} ${label}">${esc(race?.name || sessionTitle(x))}
+            ${label ? `<span class="match-badge ${label === 'Adaptée' ? 'adjusted' : ''}">${label}</span>` : ''}</button>`;
         })
         .join('') +
       '</div>';
@@ -1545,6 +1555,7 @@ function logView() {
   return (
     '<section class="panel"><div class="heading"><h1>Journal</h1><button class="primary" data-action="activity">+ Ajouter une séance</button></div>' +
     garminControls() +
+    workoutMatching.review() +
     (entries.length
       ? '<div class="scroll"><table><thead><tr>' +
         [
@@ -1570,6 +1581,7 @@ function logView() {
               fmt(x.date) +
               '</td><td>' +
               esc(sessionTitle(x)) +
+              workoutMatching.badge(x) +
               '<br><small>' +
               esc(sportNames[sportOf(x)]) +
               '</small></td><td>' +
@@ -2678,11 +2690,11 @@ function openForm(title, id, fields, edit) {
 }
 let editing, selected;
 
-function activity(log, s) {
+function activity(log, s, model = null) {
   editing = log;
   selected = s;
   const a = log || {
-    date: s?.date || today,
+    date: s?.date || (view === 'plan' && week !== monday(today) ? week : today),
     sport: s?.sport,
     category: s?.category,
     startTime: s?.startTime,
@@ -2694,7 +2706,7 @@ function activity(log, s) {
   const sport = sportOf(a),
     category = categoryOf(a);
   openForm(
-    log || s ? 'Modifier la séance' : 'Ajouter une séance',
+    model ? 'Programmer · ' + esc(model.name) : log || s ? 'Modifier la séance' : 'Ajouter une séance',
     'activity',
     field('Date', 'date', a.date, 'type="date" min="' + firstSessionDate + '" required') +
       field('Heure de départ', 'startTime', startHour(a).replace(':', 'h'),
@@ -2745,6 +2757,7 @@ function activity(log, s) {
   );
   const form = dialog.querySelector('form');
   const fields = form.elements;
+  workoutMatching.panel(form, log);
   const intervals = setupIntervals(form, a.intervals || []);
   setupGarminDetection(form, a, intervals);
   let previousSport = sport;
@@ -2818,6 +2831,7 @@ function activity(log, s) {
   };
   content.addEventListener('input', fitContent);
   fitContent();
+  workoutLibrary.tools(form, {canApply: !log && !s, model});
 }
 
 function health(day) {
@@ -3085,7 +3099,8 @@ function handleClick(event) {
     if (formId === 'activity') {
       if (editing?.status === 'done' && !confirm('Supprimer cette séance réalisée du journal ?'))
         return;
-      const sessionId = selected?.id || editing?.session;
+      const sessionId = editing?.planMatch ? null : selected?.id || editing?.session;
+      if (editing?.planMatch) workoutMatching.detach(editing);
       if (sessionId && !data.removedSessions.includes(sessionId))
         data.removedSessions.push(sessionId);
       if (editing) data.logs = data.logs.filter((x) => x.id !== editing.id);
@@ -3107,7 +3122,7 @@ function handleClick(event) {
 // Les préférences de la semaine suivante sont enregistrées avec la semaine affichée.
 function handleSubmit(event) {
   const form = event.target;
-  if (!data || form.id === 'assistant' || form.hasAttribute('data-coaching')) return;
+  if (!data || form.id === 'assistant' || form.id === 'library-editor' || form.hasAttribute('data-coaching')) return;
   if (form.id === 'weekly-comments') {
     event.preventDefault();
     const guidance = form.elements.guidance.value.trim();
@@ -3198,6 +3213,14 @@ function handleSubmit(event) {
     dialog.close();
   } else {
     // Saisie d’une activité. Les données prévues et les mesures réalisées peuvent coexister dans la même entrée.
+    if (editing?.planMatch) {
+      if (x.status !== 'done' || x.date !== editing.date || x.sport !== sportOf(editing)) {
+        error.textContent = 'Dissocie la séance avant de modifier le jour, le sport ou le statut.';
+        return;
+      }
+      x.planMatch = editing.planMatch;
+    }
+    if (editing?.skipPlanMatch) x.skipPlanMatch = true;
     if (x.sport === 'other') x.category = 'other';
     if (x.sport === 'other' && x.customSport?.trim()) x.customSport = x.customSport.trim();
     else delete x.customSport;
@@ -3263,6 +3286,10 @@ function handleSubmit(event) {
     const index = data.logs.findIndex((l) => l.id === x.id);
     if (index < 0) data.logs.push(x);
     else data.logs[index] = x;
+    if (view === 'library' || (view === 'plan' && !editing && !selected)) {
+      week = monday(x.date);
+      view = 'plan';
+    }
     dialog.close();
   }
   save();
