@@ -793,6 +793,8 @@ footer {
   font: bold 11px/1.2 Arial, sans-serif;
   text-transform: uppercase;
 }
+.week-grid button[draggable="true"] { cursor: grab; }
+.week-grid td.drop-target { outline: 3px solid #14846c; outline-offset: -3px; }
 .week-grid button:hover { filter: brightness(0.95); }
 .week-recap {
   display: grid;

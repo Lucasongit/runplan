@@ -810,12 +810,17 @@ function generatePlan(w) {
 /* ── Présentation des activités ── */
 
 const elevationLabel = (value) => Math.round(Number(value) / 10) * 10;
-function elevationText(entry) {
+function elevationText(entry, table = '') {
   if (!entry || !hasElevation(sportOf(entry))) return '';
-  const alpine = sportOf(entry) === 'ski' && categoryOf(entry) === 'alpine';
-  if (alpine && entry.descent != null && entry.descent !== '')
-    return Math.round(entry.descent) + ' m D−';
-  return entry.elevation != null && entry.elevation !== '' ? elevationLabel(entry.elevation) + ' m D+' : '';
+  const sport = sportOf(entry);
+  if (table === 'week' && sport === 'running') return '';
+  const downhill = sport === 'ski' && categoryOf(entry) === 'alpine' &&
+    entry.descent != null && entry.descent !== '';
+  const value = downhill ? entry.descent : entry.elevation;
+  if (value == null || value === '') return '';
+  const metres = table && sport === 'ski' ? Math.round(value / 50) * 50
+    : downhill ? Math.round(value) : elevationLabel(value);
+  return metres + (table === 'week' ? 'd' : ' m D') + (downhill ? '−' : '+');
 }
 const isRaceActivity = (entry) =>
   categoryOf(entry) === 'race' || entry.session?.startsWith('race-');
@@ -1234,11 +1239,6 @@ function weeklyDuration(minutes, step = 10) {
   return durationLabel(rounded);
 }
 
-function roundedRunDuration(minutes) {
-  const rounded = Math.round(minutes / 5) * 5;
-  return durationLabel(rounded);
-}
-
 function weekGrid(start, planned, completed) {
   const days = Array.from({ length: 7 }, (_, i) => add(start, i));
   const shortDate = (date) => fr(date, { day: '2-digit', month: '2-digit' });
@@ -1259,9 +1259,9 @@ function weekGrid(start, planned, completed) {
       const minutes = Number(done ? entry.minutes : entry?.plannedMinutes ?? s.minutes);
       const stats = [
         km && hasDistance(sport) ? displayDistance(km, sport) : '',
-        elevationText(entry),
-        minutes && isRunning(activity) && !isRaceActivity(activity)
-          ? roundedRunDuration(minutes)
+        elevationText(activity, 'week'),
+        minutes && (sport === 'ski' || (isRunning(activity) && !isRaceActivity(activity)))
+          ? weeklyDuration(minutes, 5)
           : minutes ? activityDuration(minutes, done && isRaceActivity(entry)) : '',
       ].filter(Boolean).join(' ~ ');
       const action = entry
@@ -1269,10 +1269,15 @@ function weekGrid(start, planned, completed) {
         : `data-session="${esc(s.id)}" data-day="${date}"`;
       const showContent = isRunning(activity) || sport === 'bike' || sport === 'hiking';
       const label = showContent || sport === 'other' ? title : sportNames[sport];
-      const detail = showContent || (entry?.session || s.id)?.startsWith('coach-')
+      let detail = showContent || (entry?.session || s.id)?.startsWith('coach-')
         ? entry?.plannedDetail ?? s.detail ?? ''
         : title !== label && title !== 'Autre' ? title : '';
-      return `<button type="button" ${action} class="sport-${esc(sport)}${isRaceActivity(activity) ? ' sport-race' : ''}${done ? '' : ' pending'}">
+      const movable = !(entry?.session || s.id)?.startsWith('race-');
+      if (!movable) {
+        // Les courses du calendrier incluent parfois le dénivelé dans le descriptif.
+        detail = detail.replace(/ · ([\d\s]+) m D\+/, sport === 'running' || stats.includes('d+') ? '' : ' · $1d+');
+      }
+      return `<button type="button" ${action} draggable="${movable}" class="sport-${esc(sport)}${isRaceActivity(activity) ? ' sport-race' : ''}${done ? '' : ' pending'}">
         ${done ? '' : '<span class="todo-label">À faire</span>'}
         ${(entry?.session || s.id)?.startsWith('coach-') ? '<small>Coach</small>' : ''}
         <strong>${done && start >= monday(today) ? '<span aria-label="Effectuée">✓</span> ' : ''}${esc(label)}</strong>
@@ -1280,13 +1285,70 @@ function weekGrid(start, planned, completed) {
         ${stats ? `<em>(${esc(stats)})</em>` : ''}
       </button>`;
     }).join('');
-    return `<td>${buttons}</td>`;
+    return `<td data-date="${date}">${buttons}</td>`;
   }).join('');
   return `<div class="scroll"><table class="week-grid">
     <caption>SEMAINE${number} (${shortDate(start)} au ${shortDate(days[6])})</caption>
     <thead><tr>${headers}</tr></thead><tbody><tr>${cells}</tr></tbody>
   </table></div>`;
 }
+
+function moveWeekSession(button, date) {
+  const { log, session } = button.dataset;
+  if (log) {
+    const entry = data.logs.find(x => x.id === log);
+    if (!entry) return;
+    entry.date = date;
+  } else {
+    const original = plan(week).sessions.find(s => s.id === session && !s.entry);
+    if (!original) return;
+    data.weeks[week] = generatePlan(week);
+    data.logs.push({
+      ...original, id: uid(), session, date, planned: true, status: 'todo',
+      sport: sportOf(original), category: categoryOf(original),
+      plannedKm: original.km || '', plannedMinutes: original.minutes || '',
+      plannedDetail: original.detail || '', km: '', minutes: '',
+    });
+  }
+  save();
+  render();
+}
+
+let draggedSession;
+function clearWeekDrag() {
+  app.querySelector('.week-grid .drop-target')?.classList.remove('drop-target');
+  draggedSession = null;
+}
+app.addEventListener('dragstart', event => {
+  const button = event.target.closest('.week-grid button[draggable="true"]');
+  if (!button) return;
+  draggedSession = button;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', button.innerText);
+});
+app.addEventListener('dragend', clearWeekDrag);
+function weekDestination(event) {
+  const cell = event.target.closest('.week-grid td[data-date]');
+  if (draggedSession?.isConnected && cell && cell !== draggedSession.closest('td') &&
+      cell.dataset.date >= firstSessionDate) return cell;
+}
+app.addEventListener('dragover', event => {
+  if (!draggedSession) return;
+  const cell = weekDestination(event);
+  const previous = app.querySelector('.week-grid .drop-target');
+  if (previous !== cell) previous?.classList.remove('drop-target');
+  if (!cell) return;
+  event.preventDefault();
+  cell.classList.add('drop-target');
+});
+app.addEventListener('drop', event => {
+  if (!draggedSession) return;
+  event.preventDefault();
+  const cell = weekDestination(event);
+  const button = draggedSession;
+  clearWeekDrag();
+  if (cell) moveWeekSession(button, cell.dataset.date);
+});
 
 let recapTimer;
 document.addEventListener('input', (event) => {
@@ -1513,12 +1575,12 @@ function logView() {
               '</small></td><td>' +
               (x.km && hasDistance(sportOf(x)) ? displayDistance(x.km, sportOf(x)) : '—') +
               '</td><td>' +
-              (x.minutes ? activityDuration(x.minutes, isRaceActivity(x)) : '—') +
+              (x.minutes ? sportOf(x) === 'ski' ? weeklyDuration(x.minutes, 5) : activityDuration(x.minutes, isRaceActivity(x)) : '—') +
               '</td><td>' +
               (activityPace(sportOf(x), x.km, x.minutes) || '—') +
               '</td>' +
               '<td>' +
-              (elevationText(x) || '—') +
+              (elevationText(x, 'history') || '—') +
               '</td><td>' +
               (x.avgHr ? esc(x.avgHr) + ' bpm' : '—') +
               '</td>' +
@@ -1941,7 +2003,7 @@ function weekScheduleTable(start, sessions) {
         const distance =
           session.km && hasDistance(sport) ? displayDistance(session.km, sport) : '—';
         const minutes = session.minutes ?? session.entry?.plannedMinutes;
-        const duration = minutes ? durationLabel(minutes) : '—';
+        const duration = minutes ? sport === 'ski' ? weeklyDuration(minutes, 5) : durationLabel(minutes) : '—';
 
         return `<tr>
         <th scope="row">${dayLabel}</th>
