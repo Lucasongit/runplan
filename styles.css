@@ -373,6 +373,31 @@ dialog::backdrop {
   padding: 14px 0;
   color: var(--muted);
 }
+.coach-page { overflow-wrap: anywhere; }
+.coach-page + .coach-page { margin-top: 20px; }
+.coach-page .actions { flex-wrap: wrap; align-items: end; }
+.coach-person, .coach-day {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(0, 3fr);
+  gap: 18px;
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.coach-person { grid-template-columns: 2fr 3fr; align-items: center; }
+.coach-person .actions { align-items: center; justify-content: flex-end; }
+.coach-check { display: flex; align-items: center; gap: .6rem; }
+.coach-check input { width: auto; accent-color: var(--deep); }
+.coach-day strong { display: block; margin-bottom: .4rem; }
+.coach-day button { margin-top: .5rem; }
+.coach-work { background: var(--sport-bg); color: var(--sport-ink); padding: 14px; border-radius: 12px; }
+.coach-work + .coach-work { margin-top: 8px; }
+.coach-note { white-space: pre-wrap; margin-top: .4rem; }
+.coach-totals { display: flex; flex-wrap: wrap; gap: 12px 24px; padding: 16px; border-radius: 12px; color: var(--lime); background: var(--deep); }
+@media (max-width: 700px) {
+  .coach-person, .coach-day { grid-template-columns: minmax(0,1fr); gap: 6px; }
+  .coach-person .actions { justify-content: flex-start; }
+  .coach-page .heading { flex-wrap: wrap; }
+}
 .access-panel {
   max-width: 30rem;
   margin: 3rem auto;

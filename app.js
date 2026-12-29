@@ -451,6 +451,7 @@ async function loadCarnet() {
     nav.hidden = firstProfile;
     if (firstProfile) view = 'profile';
     migrate();
+    void coaching.refresh();
     render();
     syncStatus.textContent = 'Carnet connecté à Supabase';
   } catch (error) {
@@ -579,7 +580,7 @@ const timeFormat = 'required ' + optionalTimeFormat;
 function plan(w) {
   const result = generatePlan(w);
   const linked = new Set(data.logs.map((x) => x.session).filter(Boolean));
-  const base = result.sessions.filter(
+  const base = [...result.sessions, ...coaching.sessions(w)].filter(
     (s) => s.date >= firstSessionDate && !data.removedSessions.includes(s.id) && !linked.has(s.id),
   );
   const edited = logsFor(w)
@@ -1186,6 +1187,7 @@ function render() {
     stats: statsView,
     profile: profileView,
     health: healthView,
+    coaching: coaching.page,
   }[view]();
 }
 
@@ -1213,7 +1215,10 @@ function scheduleMidnight() {
 }
 scheduleMidnight();
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refreshDay();
+  if (!document.hidden) {
+    refreshDay();
+    if (data && !dialog.open) void coaching.refresh();
+  }
 });
 
 function startHour(session) {
@@ -1264,11 +1269,12 @@ function weekGrid(start, planned, completed) {
         : `data-session="${esc(s.id)}" data-day="${date}"`;
       const showContent = isRunning(activity) || sport === 'bike' || sport === 'hiking';
       const label = showContent || sport === 'other' ? title : sportNames[sport];
-      const detail = showContent
+      const detail = showContent || (entry?.session || s.id)?.startsWith('coach-')
         ? entry?.plannedDetail ?? s.detail ?? ''
         : title !== label && title !== 'Autre' ? title : '';
       return `<button type="button" ${action} class="sport-${esc(sport)}${isRaceActivity(activity) ? ' sport-race' : ''}${done ? '' : ' pending'}">
         ${done ? '' : '<span class="todo-label">À faire</span>'}
+        ${(entry?.session || s.id)?.startsWith('coach-') ? '<small>Coach</small>' : ''}
         <strong>${done && start >= monday(today) ? '<span aria-label="Effectuée">✓</span> ' : ''}${esc(label)}</strong>
         ${detail ? `<span>${esc(detail).replace(/\r?\n/g, '<br>')}</span>` : ''}
         ${stats ? `<em>(${esc(stats)})</em>` : ''}
@@ -1411,6 +1417,7 @@ function calendarView() {
       '"><small>' +
       date(d).getDate() +
       '</small>' +
+      coaching.calendar(d) +
       races
         .filter((race) => !activities.some((x) => x.session === 'race-' + race.id))
         .map((race) => `<button class="sport-race" data-race="${esc(race.id)}">${esc(race.name)}</button>`)
@@ -1995,13 +2002,14 @@ function assistantContext(w) {
     category: s.type,
     sport: sportOf(s),
     km: s.km,
-    minutes: Number(s.entry?.plannedMinutes || 0),
+    minutes: Number(s.entry?.plannedMinutes || s.minutes || 0),
     detail: s.detail,
     editable:
       s.date >= allowedStart &&
       sportOf(s) === 'running' &&
       s.type !== 'race' &&
       !s.id.startsWith('race-') &&
+      !s.id.startsWith('coach-') &&
       s.entry?.status !== 'done',
   }));
   const history = data.logs
@@ -2614,6 +2622,9 @@ function activity(log, s) {
   const a = log || {
     date: s?.date || today,
     sport: s?.sport,
+    category: s?.category,
+    startTime: s?.startTime,
+    plannedMinutes: s?.minutes,
     title: s?.title || '',
     type: s?.type || 'easy',
     status: s ? 'todo' : 'done',
@@ -2955,6 +2966,7 @@ function handleClick(event) {
   }
   if (a.view) {
     view = a.view;
+    if (view === 'coaching') void coaching.refresh();
     history.replaceState(null, '', location.pathname + location.search);
     render();
     return;
@@ -2973,6 +2985,7 @@ function handleClick(event) {
   }
   if (a.session) {
     const s = plan(monday(a.day)).sessions.find((x) => x.id === a.session);
+    if (!s) { render(); return; }
     activity(
       data.logs.find((x) => x.session === a.session),
       s,
@@ -3032,7 +3045,7 @@ function handleClick(event) {
 // Les préférences de la semaine suivante sont enregistrées avec la semaine affichée.
 function handleSubmit(event) {
   const form = event.target;
-  if (!data || form.id === 'assistant') return;
+  if (!data || form.id === 'assistant' || form.hasAttribute('data-coaching')) return;
   if (form.id === 'weekly-comments') {
     event.preventDefault();
     const guidance = form.elements.guidance.value.trim();
