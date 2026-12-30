@@ -89,7 +89,7 @@ const coaching = (() => {
       ${btn('back','Tous les suivis')}<h2>${esc(active.email)}</h2>
       <div class="heading"><div class="actions">${btn('prev','Précédente')}${btn('today','Cette semaine')}${btn('next','Suivante')}</div>
       ${summary ? btn('new','+ Programmer une séance',start === monday(today) ? today : start,'dark') : ''}</div>
-      ${summary ? schedule() : problem ? '' : '<p>Chargement de la semaine…</p>'}</section>`;
+      ${summary ? weekLibrary.picker('coach') + schedule() : problem ? '' : '<p>Chargement de la semaine…</p>'}</section>`;
     const coaches = home.links.filter(x => !x.asCoach);
     const athletes = home.links.filter(x => x.asCoach);
     return `<section class="panel coach-page">${top}
@@ -166,7 +166,7 @@ const coaching = (() => {
       km.value = '';
       unit();
     });
-    workoutLibrary.tools(form,{coach:true,canApply:!existing});
+    workoutLibrary.tools(form,{coach:true,profile:summary.goals || {},canApply:!existing});
   }
 
   async function write(op,args,form) {
@@ -238,5 +238,30 @@ const coaching = (() => {
     render();
     void refresh();
   });
-  return {page,refresh,sessions,calendar};
+  function planTemplate(id) {
+    if (!current() || !summary || writing) return;
+    const recipient = link, mondayDate = start;
+    weekLibrary.open(id,'coach',start,{
+      email:current().email, goals:summary.goals || {}, occupied:[...summary.logs,...summary.sessions,...summary.races],
+      async occupiedFor(date) {
+        const info=await rpc('week',{link:recipient,date});
+        return [...info.logs,...info.sessions,...info.races];
+      },
+      async send(rows,selectedWeek) {
+        if (writing || recipient!==link || mondayDate!==start) throw Error('Rouvre la semaine de ton athlète.');
+        writing=true;
+        ++request;
+        try {
+          const {error}=await supabaseClient.rpc('runplan_coach_week',{
+            link_id:recipient, week_start:selectedWeek, sessions:rows,
+          });
+          if (error) throw Error(error.message);
+          start=selectedWeek;
+          message=rows.length+' séance(s) programmée(s).';
+        } finally { writing=false; }
+        await refresh();
+      },
+    });
+  }
+  return {page,refresh,sessions,calendar,planTemplate};
 })();

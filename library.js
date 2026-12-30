@@ -1,6 +1,6 @@
 // Les modèles ne contiennent ni données Garmin, ni retour personnel, ni date.
 const workoutLibrary = (() => {
-  const examples = [
+  const legacyExamples = [
     ['VMA courte', 'running', 'quality', '12 × 400 m, récupération 1 min entre les répétitions.', 'vma'],
     ['Seuil', 'running', 'quality', '3 × 10 min au seuil, récupération 2 min entre les blocs.', 'seuil'],
     ['Spécifique 10 km', 'running', 'quality', '5 × 1 000 m à allure 10 km, récupération 1 min 30.', 'spe10'],
@@ -11,19 +11,51 @@ const workoutLibrary = (() => {
     ['Endurance à vélo', 'bike', 'endurance', 'Rouler en aisance respiratoire sur un parcours vallonné.', '', 90],
   ].map(([name,sport,category,detail,intensity='',minutes=''],i) =>
     ({id:'example-'+i,name,sport,category,detail,intensity,minutes,km:''}));
-  const items = () => data.templates ?? examples;
+  const activation={...legacyExamples[4],minutes:30,preps:['prep-0']};
+  let shared=[],publisher=false,unavailable=false;
+  async function syncShared(op='list',args={}){
+    const user=carnetUserId;
+    try{
+      const result=await supabaseClient.rpc('runplan_library',{op,args});
+      if(result.error || !Array.isArray(result.data?.models))throw new Error('library');
+      if(user!==carnetUserId)return false;
+      publisher=result.data.publisher;
+      shared=result.data.models;
+      unavailable=false;
+      return true;
+    }catch{
+      unavailable=true;
+      return false;
+    }
+  }
+  function visibility(checked=false){
+    return publisher?`<label class="wide lib-check"><input type="checkbox" data-publish ${checked?'checked':''}>
+      Partager avec tous les comptes Runplan</label>`:'';
+  }
+  function items(){
+    return personal().concat(shared.map(t=>({...t,shared:true,favorite:data.sharedFavorites?.includes(t.id)})));
+  }
+  function personal(){
+    // Les anciens carnets incluent les exemples dès le premier enregistrement.
+    return (data.templates ?? [activation]).flatMap(t=>{
+      if(t.id.startsWith('board-') && t.text)return [];
+      const original=legacyExamples.find(x=>x.id===t.id);
+      if(!original || Object.keys(original).some(k=>original[k]!==t[k]) || t.preps?.length)return [t];
+      return t.id===activation.id ? [{...activation,favorite:t.favorite}] : [];
+    });
+  }
   const find = id => items().find(t=>t.id===id);
-  const sorted = () => items().slice().sort((a,b) =>
+  const sorted = (profile=data.profile,id) => items().map(t=>prepBoard.adapt(t,profile,id)).sort((a,b) =>
     Number(!!b.favorite)-Number(!!a.favorite) || a.name.localeCompare(b.name,'fr'));
   const normalize = value => value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
   const label = t => [t.customSport || sportNames[t.sport], categoryLabel(t.sport,t.category),
     intensityTypes[t.intensity] && t.intensity ? intensityTypes[t.intensity] : '',
     t.km ? displayDistance(t.km,t.sport) : '', t.minutes ? durationLabel(t.minutes) : ''].filter(Boolean).join(' · ');
   function store(t) {
-    data.templates = [...items().filter(x=>x.id!==t.id), t];
+    data.templates = [...personal().filter(x=>x.id!==t.id), t];
     void save();
   }
-  let query = '', filter = '', categoryFilter = '', favorites = false;
+  let query = '', filter = '', categoryFilter = '', preparation = '', favorites = false;
   function categoryOptions() {
     const groups = filter ? [categories[filter]] : Object.values(categories);
     const names = [...new Set(groups.flatMap(group => Object.values(group)))];
@@ -32,31 +64,40 @@ const workoutLibrary = (() => {
   }
 
   function cards() {
-    const list = sorted().filter(t => (!filter || t.sport===filter) && (!favorites || t.favorite) &&
+    const list = sorted(data.profile,preparation).filter(t => (!filter || t.sport===filter) && (!favorites || t.favorite) &&
       (!categoryFilter || categoryLabel(t.sport,t.category)===categoryFilter) &&
+      (!preparation || t.preps?.includes(preparation)) &&
       normalize([t.name,label(t),t.detail].join(' ')).includes(normalize(query.trim())));
     return list.map(t => `<article class="library-card sport-${esc(t.sport)}" data-model="${esc(t.id)}">
       <div class="heading"><h2>${esc(t.name)}</h2>
       <button type="button" class="lib-star" data-lib="favorite" aria-label="Favori · ${esc(t.name)}" aria-pressed="${!!t.favorite}">${t.favorite?'★':'☆'}</button></div>
-      <small>${esc(label(t))}</small><p>${esc(t.detail)}</p>
+      <small><b>${t.shared?'Commune':'Personnelle'}</b> · ${esc(label(t))}</small><p>${esc(t.detail)}</p>
       <div class="actions"><button class="dark" data-lib="plan">Programmer</button>
-      <button data-lib="edit">Modifier</button><button data-lib="copy">Dupliquer</button>
-      <button data-lib="delete">Supprimer</button></div></article>`).join('') ||
+      ${!t.shared || publisher?'<button data-lib="edit">Modifier</button>':''}<button data-lib="copy">Dupliquer</button>
+      ${!t.shared || publisher?'<button data-lib="delete">Supprimer</button>':''}</div></article>`).join('') ||
       '<p class="muted">Aucun modèle à afficher. Vérifie les filtres ou crée une séance type.</p>';
   }
   function page() {
-    return `<section class="panel"><div class="heading"><h1>Bibliothèque de séances</h1>
+    return weekLibrary.tabs() + (weekLibrary.active() ? weekLibrary.page() : `<section class="panel"><div class="heading"><h1>Bibliothèque de séances</h1>
       <button class="primary" data-lib="create">+ Créer un modèle</button></div>
-      <p class="muted">Programme une copie pour toi ou sélectionne un modèle depuis Coaching. Les séances déjà programmées restent inchangées.</p>
+      <p class="muted">${unavailable?'Bibliothèque commune indisponible.':publisher?'Les nouveaux modèles sont communs par défaut.':'Duplique une séance commune pour personnaliser ta copie.'}
+      <button data-lib="refresh">Actualiser</button></p>
       <div class="library-tools"><label>Rechercher<input id="lib-query" type="search" value="${esc(query)}" placeholder="Nom, catégorie, consigne…"></label>
       ${select('Sport','libSport',{'':'Tous les sports',...sportNames},filter)}
       ${select('Catégorie','libCategory',categoryOptions(),categoryFilter)}
+      ${select('Préparation','libPrep',{'':'Toutes les préparations',...Object.fromEntries(prepBoard.boards.map(b=>[b.id,b.name]))},preparation)}
       <label class="lib-check"><input id="lib-favorites" type="checkbox" ${favorites?'checked':''}> Favoris uniquement</label></div>
-      <div class="library-grid">${cards()}</div></section>`;
+      <div class="library-grid">${cards()}</div></section>`);
   }
   function update() {
     const grid=app.querySelector('.library-grid');
     if(grid) grid.innerHTML=cards();
+  }
+  function prepFields(ids=[]) {
+    return `<fieldset class="wide lib-preps"><legend>Préparations (facultatif)</legend>
+      ${prepBoard.boards.map(b=>`<label><input type="checkbox" data-lib-prep value="${b.id}"
+        ${ids.includes(b.id)?'checked':''}> ${esc(b.name)}</label>`).join('')}
+      </fieldset>`;
   }
   function editor(t={}, copy=false) {
     const sport=t.sport || 'running';
@@ -68,7 +109,11 @@ const workoutLibrary = (() => {
       select('Type d’intensité','intensityType',intensityTypes,t.intensity || '') +
       field('Distance','km',distanceInput(t.km,sport),'type="number" step=".001" min=".001"') +
       durationField('Durée prévue','plannedTime',t.minutes) +
-      `<label class="wide">Consignes<textarea name="detail" maxlength="300" rows="5" required>${esc(t.detail)}</textarea></label>`, false);
+      `<label class="wide">Consignes<textarea name="detail" maxlength="300" rows="5" required>${esc(t.detail)}</textarea></label>` +
+      (t.shared && !copy?'<p class="wide">Séance commune · les modifications seront visibles par tous les comptes.</p>':
+        !t.id || copy?visibility(!t.id):'') +
+      '<small class="wide">Allures automatiques en course à pied · VMA, 95 % VMA, seuil, AS5, AS10, AS21 ou AS42. Renseigne ta VMA en km/h dans ton profil.</small>' +
+      prepFields(t.preps ?? (!t.id && preparation ? [preparation] : [])), false);
     const form=dialog.querySelector('form');
     const f=form.elements;
     function sync(){
@@ -88,12 +133,22 @@ const workoutLibrary = (() => {
     });
     f.category.addEventListener('change',sync);
     sync();
-    form.addEventListener('submit',e=>{
+    form.addEventListener('submit',async e=>{
       e.preventDefault();
       const model=read(form,false);
       if(!model) return;
-      store({...model,id:copy || !t.id ? uid():t.id, favorite:!copy && !!t.favorite});
-      query=filter=categoryFilter=''; favorites=false;
+      const id=copy || !t.id ? uid():t.id;
+      if((t.shared && !copy) || form.querySelector('[data-publish]:checked')){
+        const submit=form.querySelector('.dark');
+        submit.disabled=true;
+        const ok=await syncShared(t.shared && !copy?'update':'create',{...model,id});
+        submit.disabled=false;
+        if(!ok){
+          form.querySelector('.error').textContent='Publication impossible. Vérifie ta connexion et tes droits.';
+          return;
+        }
+      }else store({...model,id,favorite:!copy && !!t.favorite});
+      query=filter=categoryFilter=preparation=''; favorites=false;
       dialog.close();
       render();
     });
@@ -123,6 +178,7 @@ const workoutLibrary = (() => {
       return;
     }
     return {name,sport,category:sport==='other'?'other':f.category.value,
+      preps:Array.from(form.querySelectorAll('[data-lib-prep]:checked'),el=>el.value),
       customSport:sport==='other'?f.customSport?.value.trim() || '':'',
       intensity:f.intensityType && !f.intensityType.disabled ? f.intensityType.value:'',
       detail,minutes,km:hasDistance(sport) && distance.value ? Number(distance.value)/(sport==='swim'?1000:1):''};
@@ -157,18 +213,18 @@ const workoutLibrary = (() => {
   }
 
   // Contrôles sans attribut name pour ne jamais les copier dans une activité.
-  function tools(form,{coach=false,canApply=false,model=null}={}) {
+  function tools(form,{coach=false,profile=data.profile,canApply=false,model=null}={}) {
     const grid=form.querySelector('.formgrid');
     if(canApply && items().length) {
       const picker=document.createElement('label');
       picker.className='wide lib-picker';
       picker.innerHTML=`Bibliothèque de séances<select data-picker><option value="">Choisir un modèle…</option>
-        ${sorted().map(t=>`<option value="${esc(t.id)}">${t.favorite?'★ ':''}${esc(t.name)} · ${esc(t.customSport || sportNames[t.sport])}</option>`).join('')}</select>`;
+        ${sorted(profile).map(t=>`<option value="${esc(t.id)}">${t.favorite?'★ ':''}${esc(t.name)} · ${esc(t.customSport || sportNames[t.sport])}</option>`).join('')}</select>`;
       grid.prepend(picker);
       const input=picker.querySelector('select');
       input.addEventListener('change',()=>{
         const t=find(input.value);
-        if(t) apply(form,t,coach);
+        if(t) apply(form,prepBoard.adapt(t,profile),coach);
       });
       if(model){input.value=model.id; apply(form,model,coach);}
     }
@@ -177,12 +233,19 @@ const workoutLibrary = (() => {
     box.innerHTML=`<summary>Enregistrer comme modèle</summary>
       <p class="muted">Le modèle reprend le sport, la catégorie, les consignes et les objectifs prévus.${coach ? '' : ' Si le contenu est vide, les intervalles sont repris en texte sans les moyennes réalisées.'}</p>
       <label>Nom du modèle<input id="modelName" maxlength="80" placeholder="Ex. Seuil 3 × 10 min"></label>
+      ${prepFields()}${visibility()}
       <button type="button">Ajouter à la bibliothèque</button><span role="status"></span>`;
     grid.append(box);
-    box.querySelector('button').addEventListener('click',()=>{
+    box.querySelector('button').addEventListener('click',async e=>{
       const t=read(form,!coach);
       if(!t) return;
-      store({...t,id:uid()});
+      if(box.querySelector('[data-publish]:checked')){
+        const button=e.currentTarget;
+        button.disabled=true;
+        const ok=await syncShared('create',{...t,id:uid()});
+        button.disabled=false;
+        if(!ok){box.querySelector('[role=status]').textContent='Publication impossible.';return;}
+      }else store({...t,id:uid()});
       form.querySelector('.error').textContent='';
       box.querySelector('[role=status]').textContent='Modèle enregistré';
       box.querySelector('input').value='';
@@ -201,23 +264,46 @@ const workoutLibrary = (() => {
       update();
     }
     if(e.target.name==='libCategory'){categoryFilter=e.target.value;update();}
+    if(e.target.name==='libPrep'){preparation=e.target.value;update();}
     if(e.target.id==='lib-favorites'){favorites=e.target.checked;update();}
   });
-  document.addEventListener('click',e=>{
+  document.addEventListener('click',async e=>{
+    const shortcut=e.target.closest('[data-board-library]');
+    if(shortcut && data){
+      preparation=shortcut.dataset.boardLibrary;
+      query=filter=categoryFilter=''; favorites=false;
+      weekLibrary.showSingles();
+      render();
+      return;
+    }
     const button=e.target.closest('[data-lib]');
     if(!button || !data) return;
     const action=button.dataset.lib;
+    if(action==='refresh'){button.disabled=true;await syncShared();render();return;}
     if(action==='create') return editor();
     const t=find(button.closest('[data-model]')?.dataset.model);
     if(!t) return;
-    if(action==='plan') return activity(null,null,t);
+    if(t.shared && !publisher && ['edit','delete'].includes(action))return;
+    if(action==='plan') return activity(null,null,prepBoard.adapt(t,data.profile,preparation));
+    if(action==='copy' && t.shared)return editor(t,true);
+    if(action==='favorite' && t.shared){
+      const ids=new Set(data.sharedFavorites || []);
+      if(t.favorite)ids.delete(t.id);else ids.add(t.id);
+      data.sharedFavorites=[...ids];
+      void save();update();return;
+    }
     if(action==='edit' || action==='copy') return editor(t,action==='copy');
     if(action==='favorite') {store({...t,favorite:!t.favorite});update();}
-    if(action==='delete' && confirm('Supprimer le modèle « '+t.name+' » ? Les séances programmées seront conservées.')){
-      data.templates=items().filter(x=>x.id!==t.id);
+    if(action==='delete' && confirm((t.shared?'Supprimer pour tous les comptes le modèle « ':'Supprimer le modèle « ')+t.name+' » ? Les séances programmées seront conservées.')){
+      if(t.shared){
+        if(!await syncShared('delete',{id:t.id}))alert('Suppression impossible.');
+        render();return;
+      }
+      if(t.id.startsWith('board-')) (data.hiddenBoardItems??=[]).push(t.id);
+      data.templates=personal().filter(x=>x.id!==t.id);
       void save();
       update();
     }
   });
-  return {page,tools};
+  return {page,tools,sorted,items,syncShared};
 })();

@@ -140,6 +140,8 @@ const intensityTypes = {
   vo2max: 'VO₂max',
   cotes: 'Côtes',
   sprints: 'Sprints',
+  mixed: 'Mixte',
+  lactic: 'Lactique',
   spe10: 'Spé 10 km',
   spe5: 'Spé 5 km',
   spe21: 'Spé 21 km',
@@ -445,6 +447,7 @@ async function loadCarnet() {
 
     if (error) throw error;
 
+    await workoutLibrary.syncShared();
     data = row ? row.payload : newCarnet();
     cloudRevision = row ? row.revision : null;
     firstProfile = !row;
@@ -580,7 +583,10 @@ const timeFormat = 'required ' + optionalTimeFormat;
 function plan(w) {
   const result = generatePlan(w);
   const linked = new Set(data.logs.map((x) => x.session).filter(Boolean));
-  const base = [...result.sessions, ...coaching.sessions(w)].filter(
+  const coached = coaching.sessions(w);
+  const hasWeek = data.weekly?.[w]?.templateName || coached.some(s => s.weekTemplate);
+  const suggestions = hasWeek ? result.sessions.filter(s => s.id.startsWith('race-')) : result.sessions;
+  const base = [...suggestions, ...coached].filter(
     (s) => s.date >= firstSessionDate && !data.removedSessions.includes(s.id) && !linked.has(s.id),
   );
   const edited = logsFor(w)
@@ -1429,6 +1435,7 @@ function planView() {
     '<section class="panel"><div class="heading"><h2>Séances de la semaine</h2>' +
     controls('week') +
     '</div>' +
+    weekLibrary.weekBar(week) +
     weekGrid(week, plannedSessions, completedSessions) +
     '<label class="week-recap"><u>Récap</u><textarea id="week-recap" rows="2" maxlength="500" placeholder="Comment as-tu vécu la semaine ? Fatigue, sensations, progrès…">' +
     esc(data.weekly[week]?.recap || '') +
@@ -1627,7 +1634,8 @@ function profileView() {
     field('Volume habituel (km/semaine)', 'volume', p.volume, inputNumber(1, 250, 0.1)) +
     field('Temps récent sur 10 km', 'ref', chrono(p.ref), timeFormat) +
     select('Distance prioritaire sans course prévue', 'focus', goalFormats, p.focus) +
-    '</div><h2 class="plain">Chronos cibles</h2><div class="formgrid">' +
+    '</div><h2 class="plain">Chronos cibles et VMA</h2><div class="formgrid">' +
+    field('VMA en km/h (facultatif)', 'vma', p.vma || '', 'type="number" min="1" max="40" step="0.01" placeholder="Ex. 18"') +
     Object.keys(goalFormats)
       .map((k) =>
         field(
@@ -1638,7 +1646,7 @@ function profileView() {
         ),
       )
       .join('') +
-    '</div><h2 class="plain">Séances par semaine</h2><div class="formgrid">' +
+    '</div><p class="muted plain">Le seuil est estimé sur une heure à partir du chrono cible le plus proche de 1 h entre le 10 km et le semi-marathon.</p><h2 class="plain">Séances par semaine</h2><div class="formgrid">' +
     field('Séances d’intensités', 'quality', p.quality, inputNumber(0, 3)) +
     field('Sorties longues', 'long', p.long, inputNumber(0, 1)) +
     field('Footings', 'easy', p.easy, inputNumber(0, 7)) +
@@ -3122,7 +3130,7 @@ function handleClick(event) {
 // Les préférences de la semaine suivante sont enregistrées avec la semaine affichée.
 function handleSubmit(event) {
   const form = event.target;
-  if (!data || form.id === 'assistant' || form.id === 'library-editor' || form.hasAttribute('data-coaching')) return;
+  if (!data || ['assistant','library-editor','week-editor','board-dialog'].includes(form.id) || form.hasAttribute('data-coaching')) return;
   if (form.id === 'weekly-comments') {
     event.preventDefault();
     const guidance = form.elements.guidance.value.trim();
